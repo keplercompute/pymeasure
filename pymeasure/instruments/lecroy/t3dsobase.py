@@ -146,6 +146,10 @@ class LecroyT3DSOBase(Instrument):
 
     BOOLS = {True: 1, False: 0}
 
+    #: VISA read chunk size (bytes) for waveform data. 1, 8 and 32 MiB all read
+    #: the same data on a T3DSO4104L; 8 MiB was fastest on a 13 MB read.
+    waveform_chunk_size = 8 << 20
+
     def __init__(self, adapter, *args, **kwargs):
         super(LecroyT3DSOBase, self).__init__(
             adapter, "Lecroy T3DSO Base", **kwargs
@@ -566,7 +570,14 @@ class LecroyT3DSOBase(Instrument):
         self._waveform_source = source
         if self.sequence_status:
             self._waveform_sequence = sequence
-        data = self.adapter.connection.query_binary_values(f":WAV:DATA?", datatype='h')
+        # container=np.array decodes with one frombuffer instead of building a
+        # Python list of ints, and a large chunk_size replaces pyvisa's 20 kB
+        # default, which costs one VXI-11 round trip per 20 kB. Together they
+        # took a 6.48M point (13 MB) sequence read from 2.05 s to 1.20 s on a
+        # T3DSO4104L, which is the bare wire time for that transfer.
+        data = self.adapter.connection.query_binary_values(
+            ":WAV:DATA?", datatype='h', container=np.array,
+            chunk_size=self.waveform_chunk_size)
 
         return data
 
@@ -578,7 +589,7 @@ class LecroyT3DSOBase(Instrument):
         data = self.waveform_data_word(source, sparsing)
         preamble = self.waveform_preamble
 
-        formatted = np.array(data) / preamble["code"] * preamble['vdiv']
+        formatted = np.asarray(data) / preamble["code"] * preamble['vdiv']
         return formatted
 
 
