@@ -504,7 +504,12 @@ class LecroyMAUIBase(Instrument):
         """ Get the block of sampled data points transmitted using the IEEE 488.2 arbitrary
         block data format. valid sources are C1, C2, C3, C4, F1-4, M1-4
         Sparsing is the Lecroy sparsing factor. If you want to keep every nth point,
-        set sparsing to n-1. """
+        set sparsing to n-1.
+
+        Returns an int16 ``np.ndarray``: ``container=np.array`` is a
+        ``frombuffer`` over the received bytes, where pyvisa's default list
+        decodes every sample into a Python int (~375 ms on a 6.1M point block
+        on a WR8108HD). """
         # Other waveform formats raise UnicodeDecodeError
         self.waveform_sparsing = sparsing
         if sequence_index is not None:
@@ -514,7 +519,8 @@ class LecroyMAUIBase(Instrument):
         self.waveform_format = "WORD"
         self.waveform_byteorder = 'little'
         preamble = self.waveform_preamble
-        data = self.adapter.connection.query_binary_values(f"{source}:WAVEFORM? DAT1", datatype='h')
+        data = self.adapter.connection.query_binary_values(f"{source}:WAVEFORM? DAT1", datatype='h',
+                                                           container=np.array)
         sparsing_factor = 1
         if preamble['SPARSING_FACTOR'] > 0:
             sparsing_factor = int(preamble['SPARSING_FACTOR'])
