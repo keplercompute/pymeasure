@@ -569,17 +569,50 @@ class LecroyT3DSOBase(Instrument):
         self._waveform_sparsing = sparsing
         self._waveform_source = source
         if self.sequence_status:
+            if sequence == 0:
+                return self._sequence_data_word(sparsing)
             self._waveform_sequence = sequence
+        return self._read_data_word()
+
+    def _read_data_word(self):
         # container=np.array decodes with one frombuffer instead of building a
         # Python list of ints, and a large chunk_size replaces pyvisa's 20 kB
         # default, which costs one VXI-11 round trip per 20 kB. Together they
         # took a 6.48M point (13 MB) sequence read from 2.05 s to 1.20 s on a
         # T3DSO4104L, which is the bare wire time for that transfer.
-        data = self.adapter.connection.query_binary_values(
+        return self.adapter.connection.query_binary_values(
             ":WAV:DATA?", datatype='h', container=np.array,
             chunk_size=self.waveform_chunk_size)
 
-        return data
+    def _sequence_data_word(self, sparsing=1):
+        """Every frame of a sequence capture, in order.
+
+        One :WAV:DATA? returns at most :WAV:MAXPoint points (12.5M on a
+        T3DSO4104L) and silently drops the frames past that -- 1596 frames of
+        10k points came back as the first 1250. ':WAV:SEQ 0,n' sends the frames
+        from n onward, as many as fit, so a long capture is read in pages until
+        every frame has arrived.
+        """
+        n_frames = int(float(self.n_sequences))
+        # point_num is the unsparsed frame length; :WAV:INTerval keeps every
+        # nth point, rounding down
+        per_frame = int(self.waveform_preamble['point_num']) // max(int(sparsing), 1)
+        pages = []
+        start = 1
+        try:
+            while start <= n_frames:
+                self.write(f":WAV:SEQ 0,{start}")
+                page = self._read_data_word()
+                got, extra = divmod(len(page), per_frame) if per_frame else (0, 0)
+                if got == 0 or extra:
+                    raise ValueError(
+                        f"sequence read from frame {start} returned {len(page)} "
+                        f"points, not a whole number of {per_frame}-point frames")
+                pages.append(page[:min(got, n_frames - start + 1) * per_frame])
+                start += got
+        finally:
+            self.write(":WAV:SEQ 0,1")
+        return pages[0] if len(pages) == 1 else np.concatenate(pages)
 
     def waveform_data_formatted(self, source, sparsing=1):
         """
